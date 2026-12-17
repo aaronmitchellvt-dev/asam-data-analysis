@@ -1,0 +1,7 @@
+# Exploration tooling (notebooks + scripts). The backend will get its own dependency file.
+asammdf==8.8.35
+canmatrix==1.2
+pandas==3.1.2
+numpy==2.5.5
+matplotlib==3.11.2
+jupyter==1.1.1
