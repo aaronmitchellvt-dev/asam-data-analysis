@@ -21,16 +21,27 @@ py -3.12 -m venv .venv
 ```
 
 ### Sample data (not committed)
-Put these in `data/samples/`:
-- A J1939 CAN log in MF4 format, e.g. a CANedge sample file (the notebooks use `00002081.MF4`)
+**Simulated drives (the main data source, no DBC needed).** Generate an MF4 with decoded signals
+(engine speed, vehicle speed, pedals, gear, fuel rate, coolant temp) at 100/10/1 Hz:
+
+```bash
+.venv/Scripts/python scripts/generate_sample_mf4.py                        # data/samples/sim_mixed.mf4
+.venv/Scripts/python scripts/generate_sample_mf4.py --route city --mass 20000
+.venv/Scripts/python scripts/generate_sample_mf4.py --no-glitches -o data/samples/clean.mf4
+```
+
+**Real CAN log (notebook 01 only).** Put these in `data/samples/`:
+- A J1939 CAN log in MF4 format, e.g. a CANedge sample file (`00002081.MF4`)
 - The free CSS Electronics **SAE J1939 demo DBC** (`CSS-Electronics-SAE-J1939-DEMO.dbc`)
 
 ## Layout
 ```
-scripts/inspect_mf4.py        print the structure of any MF4 file (groups, channels, CAN/J1939 summary)
+scripts/inspect_mf4.py          print the structure of any MF4 file (groups, channels, CAN/J1939 summary)
+scripts/generate_sample_mf4.py  simulate a truck drive (physics model) and write it as a multi-rate MF4
 notebooks/01_explore_mf4.ipynb  asammdf basics, decoding J1939 by hand and with a DBC, resampling, first pandas
+notebooks/02_analysis.ipynb     cleaning, merge_asof alignment, metrics, time-in-band, events, gear detection
 ```
 
 ```bash
-.venv/Scripts/python scripts/inspect_mf4.py data/samples/00002081.MF4 --channels
+.venv/Scripts/python scripts/inspect_mf4.py data/samples/sim_mixed.mf4 --channels
 ```

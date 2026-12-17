@@ -15,8 +15,14 @@ The plan is notebook first: prototype analysis in `notebooks/`, then move tested
 - Windows, Python 3.12 venv at `.venv/` (`.venv/Scripts/python`)
 - Run notebooks with the `.venv` kernel. Notebook paths are relative to `notebooks/` (`../data/samples`).
 
-## Data facts (sample file)
-- `00002081.MF4` holds raw J1939 CAN frames (all 29-bit IDs), about 196 s long, 145k frames.
+## Data facts
+- **Use simulated drives by default** (`scripts/generate_sample_mf4.py`). They have decoded signals
+  (no DBC needed) in groups Engine (100 Hz), Vehicle (10 Hz) and FuelAndThermal (1 Hz), with optional glitches
+  (J1939 not-available values, an 8 s dropout). `simulate_drive()` returns the 100 Hz ground truth
+  for tests; it's deterministic per seed.
+- Use `get_group(i, time_from_zero=False)`, because the default shifts each group to its own t=0 and misaligns them.
+- Analysis approach (notebook 02): clean per group → `pd.merge_asof` onto a 0.1 s grid → metrics.
+- `00002081.MF4` (real, notebook 01 only) holds raw J1939 CAN frames (all 29-bit IDs), about 196 s long, 145k frames.
 - The demo DBC decodes only EngineSpeed (EEC1, PGN 0xF004) and WheelBasedVehicleSpeed (CCVS1, PGN 0xFEF1).
 - Several ECUs broadcast the same PGN, and `extract_bus_logging` keeps only one source address per
   message, so reconcile decoded counts against raw counts.
