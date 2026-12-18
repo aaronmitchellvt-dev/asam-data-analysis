@@ -25,6 +25,18 @@ The plan is notebook first: prototype analysis in `notebooks/`, then move tested
 - `process_recording()` must stay idempotent (S3 events can be delivered twice).
 - Schema changes: edit models, then `flask db migrate -m ...`, review the file, then `flask db upgrade`.
 
+## Frontend conventions
+- Node 26 is installed at `C:\Program Files\nodejs`, but `~/.bashrc` loads nvm (default v16), so in Git Bash
+  prefix commands with `export PATH="/c/Program Files/nodejs:$PATH"`.
+- Versions are newer than most examples online: **TanStack Table v9** (`useTable`, explicit
+  `tableFeatures({...})`, `table.FlexRender`; docs ship in `node_modules/@tanstack/*/skills/`),
+  **TypeScript 7**, **Vite 8**, **Recharts 3**. Check installed APIs before writing code.
+- Query keys: `['recordings']` > `['recordings', id]` > `['recordings', id, 'series', ...]`; define
+  queries with `queryOptions` in `src/api/queries.ts`, prefetch in route loaders with `ensureQueryData`.
+- Colors are CSS variables in `src/index.css` (light/dark). Charts: one signal per chart (small
+  multiples with `syncId`), no dual axes, status shown as icon + label.
+- `npm run build` = vite build (also regenerates `routeTree.gen.ts`) + `tsc --noEmit`.
+
 ## Data facts
 - **Use simulated drives by default** (`scripts/generate_sample_mf4.py`). They have decoded signals
   (no DBC needed) in groups Engine (100 Hz), Vehicle (10 Hz) and FuelAndThermal (1 Hz), with optional glitches

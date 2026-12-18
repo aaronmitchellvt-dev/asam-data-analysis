@@ -61,6 +61,22 @@ so no AWS account is needed for development.
 | `GET` | `/api/recordings/<id>/series?channels=A,B&max_points=2000` | downsampled time series for charts |
 | `DELETE` | `/api/recordings/<id>` | delete the recording and its files |
 
+## Frontend (Vite + React + TanStack)
+Needs Node 20+ and the backend running on port 5000.
+
+```bash
+cd frontend
+npm install
+npm run dev          # http://localhost:5173 (proxies /api to Flask)
+npm run build        # production build + type check
+```
+
+- **TanStack Router**: file-based routes in `src/routes/` (`routeTree.gen.ts` is generated)
+- **TanStack Query**: API data, cached and polled while a recording is processing (`src/api/queries.ts`)
+- **TanStack Table** (v9): recordings list (sort and search) and the channel picker (row selection)
+- **Recharts**: linked time-series small multiples, time-in-band and gear charts
+- Uploads go straight from the browser to storage (S3 pre-signed URL) with a progress bar (`src/api/upload.ts`)
+
 ## Layout
 ```
 scripts/inspect_mf4.py          print the structure of any MF4 file (groups, channels, CAN/J1939 summary)
@@ -72,6 +88,9 @@ backend/processing/             mf4_reader (read/clean/align), analysis (pure pa
 backend/migrations/             Alembic migrations (Flask-Migrate)
 backend/tests/                  pytest: analysis vs simulation ground truth, full API flow
 docker-compose.yml              local Postgres
+frontend/src/routes/            pages: / (list), /recordings/new (upload), /recordings/$recordingId (analysis)
+frontend/src/api/               typed API client, query definitions, upload with progress
+frontend/src/components/        tables, charts, metric tiles, shared UI
 ```
 
 ```bash
