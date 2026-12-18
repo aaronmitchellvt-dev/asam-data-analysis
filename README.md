@@ -91,13 +91,14 @@ Both Lambda functions run the same container image (`backend/Dockerfile`), with 
 **Needs:** AWS CLI (configured), [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html),
 Docker running, Node 20+, and a [Neon](https://neon.tech) project (AWS us-east-1).
 
-**1. Store the database URL in SSM** (once). Copy Neon's connection string, then run this in Git Bash.
-`read -s` keeps the secret out of your shell history and off the screen:
+**1. Store the database URL in SSM** (once). Run this in Git Bash. It's a single command, so paste
+all of it; it then prompts for the connection string. Paste Neon's string at the prompt (nothing is
+shown) and press Enter. `read -s` keeps the secret out of your shell history and off the screen:
 ```bash
-read -rsp "Neon connection string: " NEON_URL && echo
-aws ssm put-parameter --name /asam-data-analysis/database-url --type SecureString \
-  --value "$NEON_URL" --region us-east-1 --overwrite
-unset NEON_URL
+read -rsp "Neon connection string: " NEON_URL && echo && \
+  aws ssm put-parameter --name /asam-data-analysis/database-url --type SecureString \
+    --value "$NEON_URL" --region us-east-1 --overwrite; \
+  unset NEON_URL
 ```
 
 **2. Create the tables in Neon** (again after every new migration). The URL is read from SSM:
