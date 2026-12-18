@@ -15,6 +15,16 @@ The plan is notebook first: prototype analysis in `notebooks/`, then move tested
 - Windows, Python 3.12 venv at `.venv/` (`.venv/Scripts/python`)
 - Run notebooks with the `.venv` kernel. Notebook paths are relative to `notebooks/` (`../data/samples`).
 
+## Backend conventions
+- Run from `backend/`: `../.venv/Scripts/flask --app app ...` and `../.venv/Scripts/python -m pytest`.
+  Tests need `docker compose up -d` (Postgres on host port **5433**, test DB `asam_test`).
+- `processing/mf4_reader.py` and `processing/analysis.py` are pure (no Flask/DB). Only
+  `processing/pipeline.py` touches storage and the DB. Keep it that way so the Lambda worker can reuse them.
+- Storage keys: `raw/<id>.mf4` and `processed/<id>/aligned.parquet`. `STORAGE_BACKEND` is local|s3.
+  `PROCESSING_MODE` is inline (tests) | thread (local dev) | lambda (deployed).
+- `process_recording()` must stay idempotent (S3 events can be delivered twice).
+- Schema changes: edit models, then `flask db migrate -m ...`, review the file, then `flask db upgrade`.
+
 ## Data facts
 - **Use simulated drives by default** (`scripts/generate_sample_mf4.py`). They have decoded signals
   (no DBC needed) in groups Engine (100 Hz), Vehicle (10 Hz) and FuelAndThermal (1 Hz), with optional glitches
