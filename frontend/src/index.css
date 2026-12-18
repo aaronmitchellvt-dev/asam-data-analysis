@@ -1,0 +1,60 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens as CSS variables, so light/dark swap in one place.
+ * Chart colors follow a colorblind-validated palette: one accent for data series,
+ * and status colors (good/warning/critical) reserved for status, always paired with an icon + label.
+ */
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --gridline: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.1);
+  --series-1: #257de0;
+  --good: #0aac23;
+  --good-text: #006c10;
+  --warning: #fbb315;
+  --critical: #dc3c3d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --gridline: #303030;
+    --axis: #474747;
+    --border: rgba(255, 255, 255, 0.1);
+    --series-1: #338ced;
+    --good-text: #53c556;
+  }
+}
+
+/* Expose the tokens as Tailwind colors: bg-surface, text-ink-2, border-line, ... */
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-line: var(--border);
+  --color-accent: var(--series-1);
+  --color-good: var(--good);
+  --color-good-text: var(--good-text);
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+body {
+  @apply bg-page text-ink font-sans antialiased;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
