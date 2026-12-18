@@ -34,12 +34,44 @@ py -3.12 -m venv .venv
 - A J1939 CAN log in MF4 format, e.g. a CANedge sample file (`00002081.MF4`)
 - The free CSS Electronics **SAE J1939 demo DBC** (`CSS-Electronics-SAE-J1939-DEMO.dbc`)
 
+## Backend (Flask API + processing)
+Needs Docker running (for Postgres).
+
+```bash
+docker compose up -d                                        # Postgres on localhost:5433 (+ asam_test DB)
+.venv/Scripts/python -m pip install -r backend/requirements.txt
+cd backend
+../.venv/Scripts/flask --app app db upgrade                 # create/upgrade tables
+../.venv/Scripts/flask --app app run --debug                # API on http://localhost:5000
+../.venv/Scripts/python -m pytest                           # tests (use the asam_test DB)
+```
+
+Settings are environment variables; copy `backend/.env.example` to `backend/.env` to change them.
+By default files are stored on local disk (`backend/.storage/`) and processed in a background thread,
+so no AWS account is needed for development.
+
+### API
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/recordings` | list recordings, newest first |
+| `POST` | `/api/recordings` | create a recording (`make`, `model`, `created_by`, `filename`, `file_size_bytes`, optional `description`) and get an upload URL |
+| `PUT` | *upload.url* | upload the file bytes (S3 pre-signed URL, or `/api/uploads/...` locally) |
+| `POST` | `/api/recordings/<id>/complete` | confirm the upload and start processing |
+| `GET` | `/api/recordings/<id>` | recording, channel stats and analysis results (poll until `status` is `processed`) |
+| `GET` | `/api/recordings/<id>/series?channels=A,B&max_points=2000` | downsampled time series for charts |
+| `DELETE` | `/api/recordings/<id>` | delete the recording and its files |
+
 ## Layout
 ```
 scripts/inspect_mf4.py          print the structure of any MF4 file (groups, channels, CAN/J1939 summary)
 scripts/generate_sample_mf4.py  simulate a truck drive (physics model) and write it as a multi-rate MF4
 notebooks/01_explore_mf4.ipynb  asammdf basics, decoding J1939 by hand and with a DBC, resampling, first pandas
 notebooks/02_analysis.ipynb     cleaning, merge_asof alignment, metrics, time-in-band, events, gear detection
+backend/app/                    Flask app: config, models, storage (local | s3), routes
+backend/processing/             mf4_reader (read/clean/align), analysis (pure pandas), pipeline (storage + DB)
+backend/migrations/             Alembic migrations (Flask-Migrate)
+backend/tests/                  pytest: analysis vs simulation ground truth, full API flow
+docker-compose.yml              local Postgres
 ```
 
 ```bash

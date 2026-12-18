@@ -13,6 +13,9 @@ dist/
 # See README for where to get the sample files.
 data/
 
+# Local file storage (STORAGE_BACKEND=local)
+backend/.storage/
+
 # Secrets and local config
 .env
 .env.*
