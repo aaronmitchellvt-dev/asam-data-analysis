@@ -1,0 +1,16 @@
+# Line endings: LF everywhere (repo and working tree), regardless of each machine's
+# core.autocrlf setting. Generated files (e.g. routeTree.gen.ts) are written with LF, and
+# files that end up in Linux containers (shell scripts, configs) break with CRLF.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary data: never touch
+*.mf4 binary
+*.MF4 binary
+*.parquet binary
+*.png binary
+*.ico binary
