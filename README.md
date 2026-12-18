@@ -91,12 +91,16 @@ Both Lambda functions run the same container image (`backend/Dockerfile`), with 
 **Needs:** AWS CLI (configured), [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html),
 Docker running, Node 20+, and a [Neon](https://neon.tech) project (AWS us-east-1).
 
+> **Git Bash on Windows** rewrites arguments and environment variables that start with `/` into
+> Windows paths (`/asam-data-analysis/...` becomes `C:/Program Files/Git/asam-data-analysis/...`).
+> `MSYS_NO_PATHCONV=1` turns that off for the commands below that pass SSM parameter names.
+
 **1. Store the database URL in SSM** (once). Run this in Git Bash. It's a single command, so paste
 all of it; it then prompts for the connection string. Paste Neon's string at the prompt (nothing is
 shown) and press Enter. `read -s` keeps the secret out of your shell history and off the screen:
 ```bash
 read -rsp "Neon connection string: " NEON_URL && echo && \
-  aws ssm put-parameter --name /asam-data-analysis/database-url --type SecureString \
+  MSYS_NO_PATHCONV=1 aws ssm put-parameter --name /asam-data-analysis/database-url --type SecureString \
     --value "$NEON_URL" --region us-east-1 --overwrite; \
   unset NEON_URL
 ```
@@ -104,7 +108,8 @@ read -rsp "Neon connection string: " NEON_URL && echo && \
 **2. Create the tables in Neon** (again after every new migration). The URL is read from SSM:
 ```bash
 cd backend
-DATABASE_URL= DATABASE_URL_SSM_PARAMETER=/asam-data-analysis/database-url ../.venv/Scripts/flask --app app db upgrade
+MSYS_NO_PATHCONV=1 DATABASE_URL= DATABASE_URL_SSM_PARAMETER=/asam-data-analysis/database-url \
+  ../.venv/Scripts/flask --app app db upgrade
 ```
 
 **3. Build and deploy the backend** (builds the Docker image, pushes it to ECR, creates or updates the stack):

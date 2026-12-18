@@ -3,6 +3,7 @@
 # Run after `sam deploy` (it reads the bucket and distribution from the stack outputs):
 #   bash scripts/deploy_frontend.sh
 set -euo pipefail
+export MSYS_NO_PATHCONV=1 # Git Bash: don't rewrite "/*" and other /-paths into Windows paths
 
 STACK=${STACK:-asam-data-analysis}
 REGION=${AWS_REGION:-us-east-1}
