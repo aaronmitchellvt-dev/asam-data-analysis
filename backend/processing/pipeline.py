@@ -17,46 +17,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from asammdf import MDF
-from sqlalchemy import update
-
 from app.extensions import db
 from app.models import AnalysisResult, Channel, Recording, RecordingStatus
 from app.storage import get_storage, processed_key
 
 from .analysis import _num, analyze
 from .mf4_reader import UnsupportedFileError, align, channel_stats, read_groups
+from .status import _transition, mark_uploaded  # noqa: F401  (re-exported for callers)
 
 log = logging.getLogger(__name__)
 
 # Statuses from which processing may start. Skipping the others makes the function safe to call
 # twice for the same file: S3 event notifications are "at least once", so duplicates happen.
 STARTABLE = {RecordingStatus.UPLOADED, RecordingStatus.FAILED}
-
-
-def _transition(recording_id: uuid.UUID, allowed_from: set[RecordingStatus] | None,
-                to: RecordingStatus) -> bool:
-    """Atomically move a recording to `to`, but only if its current status is in `allowed_from`.
-
-    A plain read-then-write ("if status == X: status = Y") has a race: two workers (or a worker
-    and the API) can both read X before either writes. A single conditional UPDATE is atomic
-    in the database, so exactly one caller wins; `rowcount` tells us whether it was us.
-    """
-    stmt = update(Recording).where(Recording.id == recording_id)
-    if allowed_from is not None:
-        stmt = stmt.where(Recording.status.in_(allowed_from))
-    values: dict = {"status": to}
-    if to == RecordingStatus.PROCESSING:
-        values["error_message"] = None
-    result = db.session.execute(stmt.values(**values))
-    db.session.commit()
-    return result.rowcount == 1
-
-
-def mark_uploaded(recording_id: uuid.UUID | str) -> bool:
-    """pending_upload -> uploaded. Called by both /complete and the S3-triggered worker, in
-    whichever order they arrive; only the first one changes anything."""
-    return _transition(uuid.UUID(str(recording_id)), {RecordingStatus.PENDING_UPLOAD},
-                       RecordingStatus.UPLOADED)
 
 
 def process_recording(recording_id: uuid.UUID | str, *, force: bool = False) -> RecordingStatus:

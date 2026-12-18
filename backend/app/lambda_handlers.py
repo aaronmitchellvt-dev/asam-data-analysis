@@ -6,6 +6,8 @@ picks the handler with ImageConfig.Command:
 
 Module-level code runs once per cold start (the Lambda "init" phase) and is reused by
 every invocation that lands on the same warm environment: create the app here, not per request.
+Lambda gives init only 10 s, so the heavy processing imports (asammdf, pandas) wait until the
+worker's first event instead of slowing down every API cold start.
 """
 
 from __future__ import annotations
@@ -16,7 +18,6 @@ from apig_wsgi import make_lambda_handler
 
 from app import create_app
 from app.extensions import db
-from app.worker import process_s3_event
 
 log = logging.getLogger(__name__)
 app = create_app()
@@ -26,6 +27,8 @@ api = make_lambda_handler(app, binary_support=True)
 
 
 def worker(event: dict, context=None) -> dict:
+    from app.worker import process_s3_event
+
     with app.app_context():
         try:
             results = process_s3_event(event)

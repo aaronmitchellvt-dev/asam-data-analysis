@@ -13,12 +13,12 @@ import io
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-import pandas as pd
 from flask import Blueprint, abort, current_app, jsonify, request
 from sqlalchemy import select
 
-from processing.analysis import downsample
-from processing.pipeline import mark_uploaded, process_recording
+# Only the light status module is imported up front. pandas, asammdf and the pipeline are imported
+# inside the routes that need them, so the API starts fast (in AWS Lambda, startup is time-limited).
+from processing.status import mark_uploaded
 
 from ..extensions import db
 from ..models import Recording, RecordingStatus
@@ -101,6 +101,8 @@ def complete_upload(recording_id: str):
         return jsonify(recording.to_dict()), 202
 
     mode = current_app.config["PROCESSING_MODE"]
+    if mode in ("inline", "thread"):
+        from processing.pipeline import process_recording
     if mode == "inline":
         process_recording(recording.id)
         db.session.refresh(recording)
@@ -133,6 +135,10 @@ def get_series(recording_id: str):
     recording = _get_or_404(recording_id)
     if recording.status != RecordingStatus.PROCESSED:
         abort(409, "recording has not been processed yet")
+
+    import pandas as pd
+
+    from processing.analysis import downsample
 
     df = pd.read_parquet(io.BytesIO(get_storage().get_bytes(processed_key(recording.id))))
     requested = [c for c in request.args.get("channels", "").split(",") if c]

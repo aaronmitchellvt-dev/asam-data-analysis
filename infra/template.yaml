@@ -68,7 +68,7 @@ Resources:
       PackageType: Image
       ImageConfig:
         Command: [app.lambda_handlers.api]
-      MemorySize: 1024
+      MemorySize: 2048 # Lambda CPU scales with memory; more CPU = faster cold starts (imports)
       Timeout: 29 # API Gateway gives up after 30 s anyway
       Policies:
         - S3CrudPolicy: { BucketName: !Sub '${AWS::StackName}-data-${AWS::AccountId}' }
