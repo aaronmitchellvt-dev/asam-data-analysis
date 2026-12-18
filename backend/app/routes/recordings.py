@@ -13,12 +13,12 @@ import io
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-import pandas as pd
 from flask import Blueprint, abort, current_app, jsonify, request
 from sqlalchemy import select
 
-from processing.analysis import downsample
-from processing.pipeline import process_recording
+# Only the light status module is imported up front. pandas, asammdf and the pipeline are imported
+# inside the routes that need them, so the API starts fast (in AWS Lambda, startup is time-limited).
+from processing.status import mark_uploaded
 
 from ..extensions import db
 from ..models import Recording, RecordingStatus
@@ -88,16 +88,21 @@ def create_recording():
 
 @bp.post("/<recording_id>/complete")
 def complete_upload(recording_id: str):
+    """Idempotent: safe to call again, and safe if the S3-triggered worker got there first
+    (S3 can fire the upload event before the browser's /complete request arrives)."""
     recording = _get_or_404(recording_id)
-    if recording.status != RecordingStatus.PENDING_UPLOAD:
-        abort(409, f"recording is already {recording.status.value}")
-    if not get_storage().exists(recording.storage_key):
-        abort(400, "file has not been uploaded yet")
-
-    recording.status = RecordingStatus.UPLOADED
-    db.session.commit()
+    if recording.status == RecordingStatus.PENDING_UPLOAD:
+        if not get_storage().exists(recording.storage_key):
+            abort(400, "file has not been uploaded yet")
+        mark_uploaded(recording.id)
+        db.session.refresh(recording)
+    if recording.status != RecordingStatus.UPLOADED:
+        # Already processing/processed/failed: nothing to start, just report where it is.
+        return jsonify(recording.to_dict()), 202
 
     mode = current_app.config["PROCESSING_MODE"]
+    if mode in ("inline", "thread"):
+        from processing.pipeline import process_recording
     if mode == "inline":
         process_recording(recording.id)
         db.session.refresh(recording)
@@ -130,6 +135,10 @@ def get_series(recording_id: str):
     recording = _get_or_404(recording_id)
     if recording.status != RecordingStatus.PROCESSED:
         abort(409, "recording has not been processed yet")
+
+    import pandas as pd
+
+    from processing.analysis import downsample
 
     df = pd.read_parquet(io.BytesIO(get_storage().get_bytes(processed_key(recording.id))))
     requested = [c for c in request.args.get("channels", "").split(",") if c]

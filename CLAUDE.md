@@ -24,6 +24,23 @@ The plan is notebook first: prototype analysis in `notebooks/`, then move tested
   `PROCESSING_MODE` is inline (tests) | thread (local dev) | lambda (deployed).
 - `process_recording()` must stay idempotent (S3 events can be delivered twice).
 - Schema changes: edit models, then `flask db migrate -m ...`, review the file, then `flask db upgrade`.
+  Apply them to Neon too (README, "Deploy to AWS", step 2).
+- `requirements.txt` is what ships in the Lambda image; test-only packages go in `requirements-dev.txt`.
+
+## Deploy (AWS SAM, `infra/`)
+- One container image (`backend/Dockerfile`), two functions: `app.lambda_handlers.api` (Flask via apig-wsgi,
+  behind an HTTP API) and `app.lambda_handlers.worker` (S3 `raw/*.mf4` ObjectCreated event).
+- Deployed status flow: `/complete` and the S3 event can arrive in either order. Both go through the atomic
+  `mark_uploaded()`/`_transition()` in `pipeline.py`; keep those conditional UPDATEs.
+- **Keep the API's startup light.** Lambda allows 10 s for init. Never import asammdf, pandas, pyarrow
+  or `processing.pipeline` at module level in `app/` (import them inside the route or function that
+  needs them); `processing/status.py` exists so the API can update statuses without asammdf.
+  Normal cold starts are about 1.5 s; the first one after a deploy is about 10 s (image caching).
+- Git Bash rewrites `/…` arguments and env vars into Windows paths: prefix AWS commands that pass
+  SSM names or `/…` values with `MSYS_NO_PATHCONV=1`.
+- The DB URL lives in SSM (`/asam-data-analysis/database-url`, SecureString). Never put it in the repo or chat.
+- CloudFront serves the frontend and forwards `/api/*` to API Gateway, so the app is same-origin in production.
+- Validate the template with `.venv/Scripts/cfn-lint infra/template.yaml` (or `sam validate --lint`).
 
 ## Frontend conventions
 - Node 26 is installed at `C:\Program Files\nodejs`, but `~/.bashrc` loads nvm (default v16), so in Git Bash

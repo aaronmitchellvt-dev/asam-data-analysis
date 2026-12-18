@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from flask import Flask, jsonify
 from flask_cors import CORS
 from werkzeug.exceptions import HTTPException
 
 from .config import Config
-from .extensions import db, migrate
+from .extensions import db
 from .storage import create_storage
 
 
@@ -22,7 +23,12 @@ def create_app(overrides: dict | None = None) -> Flask:
     app.config["MAX_CONTENT_LENGTH"] = app.config["MAX_UPLOAD_BYTES"]
 
     db.init_app(app)
-    migrate.init_app(app, db)
+    if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        # `flask db ...` commands. Migrations run from a developer machine, never inside Lambda,
+        # so skip importing Alembic there (it adds about a second to every cold start).
+        from flask_migrate import Migrate
+
+        Migrate(app, db)
     CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}})
     app.extensions["storage"] = create_storage(app.config)
 

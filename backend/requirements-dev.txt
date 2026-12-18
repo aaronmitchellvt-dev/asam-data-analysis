@@ -1,0 +1,3 @@
+# Local development and tests (the Lambda image installs only requirements.txt)
+-r requirements.txt
+pytest==9.2.0

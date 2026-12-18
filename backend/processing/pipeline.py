@@ -17,13 +17,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from asammdf import MDF
-
 from app.extensions import db
 from app.models import AnalysisResult, Channel, Recording, RecordingStatus
 from app.storage import get_storage, processed_key
 
 from .analysis import _num, analyze
 from .mf4_reader import UnsupportedFileError, align, channel_stats, read_groups
+from .status import _transition, mark_uploaded  # noqa: F401  (re-exported for callers)
 
 log = logging.getLogger(__name__)
 
@@ -34,16 +34,15 @@ STARTABLE = {RecordingStatus.UPLOADED, RecordingStatus.FAILED}
 
 def process_recording(recording_id: uuid.UUID | str, *, force: bool = False) -> RecordingStatus:
     recording_id = uuid.UUID(str(recording_id))
-    recording = db.session.get(Recording, recording_id)
-    if recording is None:
+    if db.session.get(Recording, recording_id) is None:
         raise LookupError(f"recording {recording_id} not found")
-    if not force and recording.status not in STARTABLE:
-        log.info("skipping %s: status is %s", recording_id, recording.status.value)
-        return recording.status
 
-    recording.status = RecordingStatus.PROCESSING
-    recording.error_message = None
-    db.session.commit()
+    # Claim the work. If another worker already claimed it (or it's done), leave it alone.
+    if not _transition(recording_id, None if force else STARTABLE, RecordingStatus.PROCESSING):
+        status = db.session.get(Recording, recording_id, populate_existing=True).status
+        log.info("skipping %s: status is %s", recording_id, status.value)
+        return status
+    recording = db.session.get(Recording, recording_id, populate_existing=True)
 
     try:
         storage = get_storage()

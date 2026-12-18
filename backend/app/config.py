@@ -12,9 +12,35 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BACKEND_DIR / ".env")
 
 
+def _database_url() -> str:
+    """DATABASE_URL directly (local dev), or read from SSM Parameter Store (deployed).
+
+    In AWS the connection string is a SecureString parameter, so it never appears in the
+    template, the Lambda console or the repo. It's read once per cold start.
+    """
+    url = os.getenv("DATABASE_URL")
+    parameter = os.getenv("DATABASE_URL_SSM_PARAMETER")
+    if not url and parameter:
+        import boto3
+
+        ssm = boto3.client("ssm")
+        url = ssm.get_parameter(Name=parameter, WithDecryption=True)["Parameter"]["Value"]
+    url = url or "postgresql+psycopg://asam:asam@localhost:5433/asam"
+    # Hosted Postgres (e.g. Neon) hands out "postgresql://..." URLs; tell SQLAlchemy to use psycopg 3.
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url.removeprefix("postgresql://")
+    return url
+
+
 class Config:
-    SQLALCHEMY_DATABASE_URI = os.getenv(
-        "DATABASE_URL", "postgresql+psycopg://asam:asam@localhost:5433/asam")
+    SQLALCHEMY_DATABASE_URI = _database_url()
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        # Serverless Postgres (and Lambda environments frozen between requests) can leave pooled
+        # connections dead; ping before use and recycle old ones instead of failing a request.
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+        "pool_size": int(os.getenv("DB_POOL_SIZE", 5)),
+    }
 
     # "local": files on disk, served by this API (no AWS needed)
     # "s3":    files in an S3 bucket, uploaded by the browser with pre-signed URLs

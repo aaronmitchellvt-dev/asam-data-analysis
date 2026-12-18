@@ -1,0 +1,12 @@
+# SAM CLI settings, so `sam build` and `sam deploy` need no flags. Run them from infra/.
+version = 0.1
+
+[default.global.parameters]
+stack_name = "asam-data-analysis"
+region = "us-east-1"
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true            # SAM creates/uses a bucket for its deployment artifacts
+resolve_image_repos = true   # SAM creates/uses an ECR repository for the Docker image
+confirm_changeset = true     # show what will change and ask before applying it

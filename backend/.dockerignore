@@ -1,0 +1,8 @@
+# Only requirements.txt, app/ and processing/ are copied, but keep the build context small too.
+.env
+.env.*
+.storage/
+.pytest_cache/
+**/__pycache__/
+tests/
+migrations/
