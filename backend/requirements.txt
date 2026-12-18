@@ -8,12 +8,10 @@ flask-cors==6.0.5
 psycopg[binary]==3.3.10
 python-dotenv==1.2.4
 boto3==1.45.3
+apig-wsgi==2.20.0          # API Gateway -> Flask adapter (Lambda)
 
 # Processing
 asammdf==8.8.35
 pandas==3.1.2
 numpy==2.5.5
 pyarrow==26.0.1
-
-# Dev
-pytest==9.2.0

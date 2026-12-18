@@ -1,0 +1,241 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  ASAM Data Analysis: upload MF4 files, process them with asammdf + pandas, explore the results.
+
+  Browser -> CloudFront -> /*     -> S3 (React app)
+                         -> /api/* -> HTTP API -> ApiFunction (Flask)      -> Postgres (Neon)
+  Browser -> pre-signed PUT -> DataBucket raw/*.mf4 -> WorkerFunction -> Postgres + DataBucket processed/
+
+Parameters:
+  DatabaseUrlParameterName:
+    Type: String
+    Default: asam-data-analysis/database-url
+    Description: >
+      Name (without the leading slash) of an SSM SecureString parameter holding the Postgres
+      connection string. Create it before deploying (see README).
+
+Globals:
+  Function:
+    Architectures: [x86_64]
+    Environment:
+      Variables:
+        STORAGE_BACKEND: s3
+        # The bucket's name as a string, not !Ref DataBucket. A !Ref here would create a
+        # circular dependency: the bucket's event notification already depends on the worker.
+        S3_BUCKET: !Sub ${AWS::StackName}-data-${AWS::AccountId}
+        PROCESSING_MODE: lambda
+        DATABASE_URL_SSM_PARAMETER: !Sub /${DatabaseUrlParameterName}
+        DB_POOL_SIZE: '1' # one Lambda environment handles one request at a time
+
+Resources:
+  # ------------------------------------------------------------------ data
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-data-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          - Id: cleanup-incomplete-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+      CorsConfiguration:
+        CorsRules:
+          # Browsers PUT uploads directly to this bucket from the CloudFront site
+          - AllowedOrigins: [!Sub 'https://${Distribution.DomainName}']
+            AllowedMethods: [PUT]
+            AllowedHeaders: [Content-Type]
+            ExposedHeaders: [ETag]
+            MaxAge: 3000
+
+  # ------------------------------------------------------------------ functions
+  # Both functions use the same image (backend/Dockerfile); ImageConfig.Command picks the handler.
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Flask API behind API Gateway
+      PackageType: Image
+      ImageConfig:
+        Command: [app.lambda_handlers.api]
+      MemorySize: 1024
+      Timeout: 29 # API Gateway gives up after 30 s anyway
+      Policies:
+        - S3CrudPolicy: { BucketName: !Sub '${AWS::StackName}-data-${AWS::AccountId}' }
+        - SSMParameterReadPolicy: { ParameterName: !Ref DatabaseUrlParameterName }
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            Path: /api/{proxy+}
+            Method: ANY
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: ../backend
+      DockerTag: python3.12
+
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Processes uploaded MF4 files (S3 event -> asammdf + pandas)
+      PackageType: Image
+      ImageConfig:
+        Command: [app.lambda_handlers.worker]
+      MemorySize: 3008 # pandas needs memory; more memory also means more CPU in Lambda
+      Timeout: 900 # 15 minutes, the Lambda maximum: room for large measurement files
+      EphemeralStorage:
+        Size: 2048 # /tmp, where the MF4 is downloaded
+      Policies:
+        - S3CrudPolicy: { BucketName: !Sub '${AWS::StackName}-data-${AWS::AccountId}' }
+        - SSMParameterReadPolicy: { ParameterName: !Ref DatabaseUrlParameterName }
+      Events:
+        Upload:
+          Type: S3
+          Properties:
+            Bucket: !Ref DataBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - { Name: prefix, Value: raw/ }
+                  - { Name: suffix, Value: .mf4 }
+      # S3 invokes the worker asynchronously. Bad files are recorded as "failed" without raising,
+      # so a retry only happens for infrastructure errors (e.g. the database was unreachable).
+      EventInvokeConfig:
+        MaximumRetryAttempts: 1
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: ../backend
+      DockerTag: python3.12
+
+  # Keep logs for two weeks instead of forever (CloudWatch Logs storage costs money).
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ApiFunction}
+      RetentionInDays: 14
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WorkerFunction}
+      RetentionInDays: 14
+
+  # ------------------------------------------------------------------ frontend
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+
+  # The bucket stays private; only this CloudFront distribution may read it (Origin Access Control).
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub ${FrontendBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+
+  OriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-frontend
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # Single-page app routing: /recordings/123 has no file in the bucket, so serve index.html and
+  # let TanStack Router handle the path. Only attached to the frontend behavior, so /api 404s
+  # stay real 404s.
+  SpaRewriteFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub ${AWS::StackName}-spa-rewrite
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Serve index.html for client-side routes
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          if (request.uri.indexOf('.') === -1) {
+            request.uri = '/index.html';
+          }
+          return request;
+        }
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: ASAM Data Analysis
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100 # North America + Europe edge locations only (cheapest)
+        Origins:
+          - Id: frontend
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt OriginAccessControl.Id
+            S3OriginConfig: { OriginAccessIdentity: '' }
+          - Id: api
+            # ServerlessHttpApi is the HTTP API that SAM creates for ApiFunction's HttpApi event
+            DomainName: !Sub ${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: frontend
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+            # Forward query strings, headers and body, but not Host (API Gateway needs its own)
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+
+Outputs:
+  SiteUrl:
+    Description: The app
+    Value: !Sub https://${Distribution.DomainName}
+  ApiEndpoint:
+    Description: API Gateway URL (normally reached through CloudFront at /api)
+    Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  DataBucketName:
+    Value: !Ref DataBucket
+  FrontendBucketName:
+    Value: !Ref FrontendBucket
+  DistributionId:
+    Value: !Ref Distribution

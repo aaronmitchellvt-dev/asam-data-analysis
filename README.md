@@ -4,9 +4,10 @@ A practice project for vehicle data engineering. Upload ASAM MDF4 (`.mf4`) measu
 decode and analyze them with [asammdf](https://github.com/danielhrisca/asammdf) and pandas, and
 explore the results in a TanStack + React frontend.
 
-**Status:** exploration phase (notebooks). The app (Flask API, processing worker, frontend, AWS deploy) is next.
+**Status:** working app (notebooks, Flask API, processing worker, frontend) with an AWS deploy (SAM).
+Next: AI-written drive summaries (Bedrock), then Cognito login.
 
-## Planned architecture
+## Architecture
 - **Frontend:** Vite + React + TanStack Router/Query/Table, Recharts
 - **API:** Flask + SQLAlchemy on Postgres (Docker locally, Neon when deployed)
 - **Processing:** a Python worker (asammdf → pandas) that runs inline locally and as an S3-triggered AWS Lambda when deployed
@@ -39,7 +40,7 @@ Needs Docker running (for Postgres).
 
 ```bash
 docker compose up -d                                        # Postgres on localhost:5433 (+ asam_test DB)
-.venv/Scripts/python -m pip install -r backend/requirements.txt
+.venv/Scripts/python -m pip install -r backend/requirements-dev.txt   # runtime deps + pytest
 cd backend
 ../.venv/Scripts/flask --app app db upgrade                 # create/upgrade tables
 ../.venv/Scripts/flask --app app run --debug                # API on http://localhost:5000
@@ -77,6 +78,49 @@ npm run build        # production build + type check
 - **Recharts**: linked time-series small multiples, time-in-band and gear charts
 - Uploads go straight from the browser to storage (S3 pre-signed URL) with a progress bar (`src/api/upload.ts`)
 
+## Deploy to AWS
+```
+Browser -> CloudFront -> /*     -> S3 bucket (React build)
+                      -> /api/* -> API Gateway (HTTP API) -> ApiFunction (Flask on Lambda) -> Neon Postgres
+Browser -> pre-signed PUT -> data bucket raw/<id>.mf4 -> S3 event -> WorkerFunction (asammdf + pandas)
+                                                         -> processed/<id>/aligned.parquet + Postgres rows
+```
+Both Lambda functions run the same container image (`backend/Dockerfile`), with different handlers in
+`backend/app/lambda_handlers.py`. Everything is defined in `infra/template.yaml` (AWS SAM).
+
+**Needs:** AWS CLI (configured), [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html),
+Docker running, Node 20+, and a [Neon](https://neon.tech) project (AWS us-east-1).
+
+**1. Store the database URL in SSM** (once). Copy Neon's connection string, then run this in Git Bash.
+`read -s` keeps the secret out of your shell history and off the screen:
+```bash
+read -rsp "Neon connection string: " NEON_URL && echo
+aws ssm put-parameter --name /asam-data-analysis/database-url --type SecureString \
+  --value "$NEON_URL" --region us-east-1 --overwrite
+unset NEON_URL
+```
+
+**2. Create the tables in Neon** (again after every new migration). The URL is read from SSM:
+```bash
+cd backend
+DATABASE_URL= DATABASE_URL_SSM_PARAMETER=/asam-data-analysis/database-url ../.venv/Scripts/flask --app app db upgrade
+```
+
+**3. Build and deploy the backend** (builds the Docker image, pushes it to ECR, creates or updates the stack):
+```bash
+cd infra
+sam build
+sam deploy          # settings come from infra/samconfig.toml; review the change set, then confirm
+```
+
+**4. Deploy the frontend** (builds it, uploads to the frontend bucket, refreshes CloudFront):
+```bash
+bash scripts/deploy_frontend.sh   # prints the site URL
+```
+
+**Logs:** `sam logs --stack-name asam-data-analysis -n WorkerFunction --tail` (or `ApiFunction`).
+**Tear down:** `sam delete` from `infra/` (empty the two buckets first; the Neon project is separate).
+
 ## Layout
 ```
 scripts/inspect_mf4.py          print the structure of any MF4 file (groups, channels, CAN/J1939 summary)
@@ -87,7 +131,10 @@ backend/app/                    Flask app: config, models, storage (local | s3),
 backend/processing/             mf4_reader (read/clean/align), analysis (pure pandas), pipeline (storage + DB)
 backend/migrations/             Alembic migrations (Flask-Migrate)
 backend/tests/                  pytest: analysis vs simulation ground truth, full API flow
+backend/Dockerfile              Lambda container image (both functions)
 docker-compose.yml              local Postgres
+infra/template.yaml             AWS SAM: buckets, Lambda functions, HTTP API, CloudFront
+scripts/deploy_frontend.sh      build the frontend and publish it to S3 + CloudFront
 frontend/src/routes/            pages: / (list), /recordings/new (upload), /recordings/$recordingId (analysis)
 frontend/src/api/               typed API client, query definitions, upload with progress
 frontend/src/components/        tables, charts, metric tiles, shared UI

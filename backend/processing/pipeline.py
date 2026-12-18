@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from asammdf import MDF
+from sqlalchemy import update
 
 from app.extensions import db
 from app.models import AnalysisResult, Channel, Recording, RecordingStatus
@@ -32,18 +33,43 @@ log = logging.getLogger(__name__)
 STARTABLE = {RecordingStatus.UPLOADED, RecordingStatus.FAILED}
 
 
+def _transition(recording_id: uuid.UUID, allowed_from: set[RecordingStatus] | None,
+                to: RecordingStatus) -> bool:
+    """Atomically move a recording to `to`, but only if its current status is in `allowed_from`.
+
+    A plain read-then-write ("if status == X: status = Y") has a race: two workers (or a worker
+    and the API) can both read X before either writes. A single conditional UPDATE is atomic
+    in the database, so exactly one caller wins; `rowcount` tells us whether it was us.
+    """
+    stmt = update(Recording).where(Recording.id == recording_id)
+    if allowed_from is not None:
+        stmt = stmt.where(Recording.status.in_(allowed_from))
+    values: dict = {"status": to}
+    if to == RecordingStatus.PROCESSING:
+        values["error_message"] = None
+    result = db.session.execute(stmt.values(**values))
+    db.session.commit()
+    return result.rowcount == 1
+
+
+def mark_uploaded(recording_id: uuid.UUID | str) -> bool:
+    """pending_upload -> uploaded. Called by both /complete and the S3-triggered worker, in
+    whichever order they arrive; only the first one changes anything."""
+    return _transition(uuid.UUID(str(recording_id)), {RecordingStatus.PENDING_UPLOAD},
+                       RecordingStatus.UPLOADED)
+
+
 def process_recording(recording_id: uuid.UUID | str, *, force: bool = False) -> RecordingStatus:
     recording_id = uuid.UUID(str(recording_id))
-    recording = db.session.get(Recording, recording_id)
-    if recording is None:
+    if db.session.get(Recording, recording_id) is None:
         raise LookupError(f"recording {recording_id} not found")
-    if not force and recording.status not in STARTABLE:
-        log.info("skipping %s: status is %s", recording_id, recording.status.value)
-        return recording.status
 
-    recording.status = RecordingStatus.PROCESSING
-    recording.error_message = None
-    db.session.commit()
+    # Claim the work. If another worker already claimed it (or it's done), leave it alone.
+    if not _transition(recording_id, None if force else STARTABLE, RecordingStatus.PROCESSING):
+        status = db.session.get(Recording, recording_id, populate_existing=True).status
+        log.info("skipping %s: status is %s", recording_id, status.value)
+        return status
+    recording = db.session.get(Recording, recording_id, populate_existing=True)
 
     try:
         storage = get_storage()
