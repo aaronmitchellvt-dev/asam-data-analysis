@@ -124,6 +124,15 @@ sam deploy          # settings come from infra/samconfig.toml; review the change
 bash scripts/deploy_frontend.sh   # prints the site URL
 ```
 
+**ECR cleanup** (once, after the first deploy): every deploy pushes a new image, about 340 MB
+compressed per function, billed monthly. Keep only the 3 newest in each of SAM's repositories:
+```bash
+POLICY='{"rules":[{"rulePriority":1,"description":"Keep the 3 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":3},"action":{"type":"expire"}}]}'
+for repo in $(aws ecr describe-repositories --query "repositories[?starts_with(repositoryName,'asamdataanalysis')].repositoryName" --output text); do
+  MSYS_NO_PATHCONV=1 aws ecr put-lifecycle-policy --repository-name "$repo" --lifecycle-policy-text "$POLICY"
+done
+```
+
 **Logs:** `sam logs --stack-name asam-data-analysis -n WorkerFunction --tail` (or `ApiFunction`).
 **Tear down:** `sam delete` from `infra/` (empty the two buckets first; the Neon project is separate).
 

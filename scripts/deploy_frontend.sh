@@ -24,10 +24,10 @@ npm run build
 
 # Vite puts content-hashed files in assets/: a changed file gets a new name, so they can be cached
 # for a year. Old assets are kept, so a browser still running the previous version can lazy-load them.
-aws s3 sync dist/assets "s3://$BUCKET/assets" --region "$REGION" \
+aws s3 sync dist/assets "s3://$BUCKET/assets" --region "$REGION" --only-show-errors \
   --cache-control "public,max-age=31536000,immutable"
 # Everything else (index.html, favicon) must be revalidated, so a deploy shows up immediately.
-aws s3 sync dist "s3://$BUCKET" --region "$REGION" --delete --exclude "assets/*" \
+aws s3 sync dist "s3://$BUCKET" --region "$REGION" --only-show-errors --delete --exclude "assets/*" \
   --cache-control "no-cache"
 
 aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/*" \

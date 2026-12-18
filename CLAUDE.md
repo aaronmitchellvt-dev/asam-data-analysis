@@ -32,6 +32,12 @@ The plan is notebook first: prototype analysis in `notebooks/`, then move tested
   behind an HTTP API) and `app.lambda_handlers.worker` (S3 `raw/*.mf4` ObjectCreated event).
 - Deployed status flow: `/complete` and the S3 event can arrive in either order. Both go through the atomic
   `mark_uploaded()`/`_transition()` in `pipeline.py`; keep those conditional UPDATEs.
+- **Keep the API's startup light.** Lambda allows 10 s for init. Never import asammdf, pandas, pyarrow
+  or `processing.pipeline` at module level in `app/` (import them inside the route or function that
+  needs them); `processing/status.py` exists so the API can update statuses without asammdf.
+  Normal cold starts are about 1.5 s; the first one after a deploy is about 10 s (image caching).
+- Git Bash rewrites `/…` arguments and env vars into Windows paths: prefix AWS commands that pass
+  SSM names or `/…` values with `MSYS_NO_PATHCONV=1`.
 - The DB URL lives in SSM (`/asam-data-analysis/database-url`, SecureString). Never put it in the repo or chat.
 - CloudFront serves the frontend and forwards `/api/*` to API Gateway, so the app is same-origin in production.
 - Validate the template with `.venv/Scripts/cfn-lint infra/template.yaml` (or `sam validate --lint`).
